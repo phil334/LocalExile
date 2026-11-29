@@ -1,3 +1,4 @@
+using System.Reflection;
 using GameServer.Core.Projectiles;
 using GameServer.Core.World;
 
@@ -111,11 +112,16 @@ public sealed class NecromancerMinionTests
             Assert.Equal(0, enemy.Ailments.Magnitude(MonsterElementalAilments.Kind.Chill, clock.At + 0.05));
             Assert.Equal(0, enemy.Ailments.Magnitude(MonsterElementalAilments.Kind.Shock, clock.At + 0.05));
 
-            // Idle SummonsTick after cleanup allocates almost nothing.
+            // Idle SummonsTick after cleanup allocates almost nothing, in an optimized build. A Debug build compiles every
+            // async method's state machine as a class, so each helper SummonsTick awaits allocates one even when it
+            // completes at once (1176 bytes on a Debug build); CI's Release build keeps them on the stack.
             long beforeAlloc = GC.GetAllocatedBytesForCurrentThread();
             await Game.SummonsTick(player, clock.At + 0.1);
             long afterAlloc = GC.GetAllocatedBytesForCurrentThread();
-            Assert.True(afterAlloc - beforeAlloc < 512, $"Unexpected idle SummonsTick allocation: {afterAlloc - beforeAlloc} bytes");
+            bool optimized = typeof(Game).Assembly.GetCustomAttribute<System.Diagnostics.DebuggableAttribute>()
+                ?.IsJITOptimizerDisabled != true;
+            if (optimized)
+                Assert.True(afterAlloc - beforeAlloc < 512, $"Unexpected idle SummonsTick allocation: {afterAlloc - beforeAlloc} bytes");
         }
         finally { Game.AreaUpdateContext.Value = outer; }
     }
